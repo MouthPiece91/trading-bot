@@ -395,3 +395,23 @@ def test_runner_breakeven_then_lock_and_trail():
     assert a.new_sl == 105.5                                     # 3.1R: trail 106 - 0.5 beats the +2R lock (104)
     t.sl = a.new_sl
     assert manage(t, bar(106, 106.1, 104, 104.5), 0.5, m).new_sl is None           # never moves back
+
+
+def test_daily_profit_target_closes_trade():
+    from tradebot.strategy import Signal as Sig
+    class OneShot:
+        def __init__(self): self.ltf_atr, self.n = type("A", (), {"value": 1.0})(), 0
+        def on_bar(self, b):
+            self.n += 1
+            return Sig(b.time, 1, "market", b.close, b.close - 0.001, b.close + 0.01, 1, 0, {}) if self.n == 2 else None
+    import tradebot.backtest as btm
+    orig = btm.make_engine
+    btm.make_engine = lambda *a: OneShot()
+    try:
+        cfg = _cfg(daily_target_pct=1.0)
+        bars_ = [bar(1.1 + 0.0004 * i, 1.1002 + 0.0004 * i, 1.0999 + 0.0004 * i, 1.1001 + 0.0004 * i, i) for i in range(20)]
+        res = btm.run(bars_, "EURUSD", "H1", "M5", cfg)
+    finally:
+        btm.make_engine = orig
+    t = res.trades[0]
+    assert t.exit_reason == "daily target" and t.pnl >= 0.01 * 10000

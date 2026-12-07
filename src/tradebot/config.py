@@ -68,6 +68,8 @@ class RiskConfig:
     drawdown_reference: str = "peak"  # initial | peak
     max_cost_r: float = 0.15         # skip if spread + commission exceed 15% of the risk
     max_margin_use: float = 0.9      # never tie up more than 90% of equity as margin
+    daily_target_pct: float = 0      # BACKTEST ONLY: daily profit target (0 = off)
+    daily_target_mode: str = "close_all"   # close_all | close_half_be
     max_trades_per_day: int = 3
     max_consecutive_losses: int = 3  # pause for the rest of the day
     initial_balance: float = 0.0     # prop: the account's starting balance (0 = equity when bot starts)

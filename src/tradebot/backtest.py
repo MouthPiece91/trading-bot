@@ -90,6 +90,46 @@ def run(bars: list[Bar], symbol: str, htf: str, ltf: str, cfg: Config) -> Result
         equity += pnl
         return pnl
 
+    def finish(exit_px: float, reason: str, b: Bar) -> None:
+        nonlocal pos
+        d = pos.direction
+        pos_meta["pnl"] += close(pos.lots, exit_px, b.time, reason)
+        s = pos_meta["sig"]
+        pnl = pos_meta["pnl"]
+        trades.append(TradeRecord(
+            symbol, "BUY" if d > 0 else "SELL", s.time, pos_meta["entry_time"], b.time,
+            round(pos.entry, 6), round(exit_px, 6), round(pos.initial_sl, 6), round(pos.tp, 6),
+            pos_meta["lots0"], round(pnl, 2), round(pnl / pos_meta["risk_amt"], 3),
+            round(pos_meta["risk_pct"], 3), round(pos_meta["cost_r"], 3), reason, s.reasons.get("pattern"),
+            s.reasons.get("zone", ""), s.score, round(equity, 2)))
+        guard.on_close(pnl, "bt")
+        pos = None
+
+    def daily_target(b: Bar, sp: float) -> None:
+        """Felix's daily profit target (backtest only for now): once today's realised P&L plus the open
+        trade's P&L at this bar's close reaches daily_target_pct of the day's starting equity, either
+        close the trade (close_all) or close half and run the rest at break-even (close_half_be)."""
+        r = cfg.risk
+        if not r.daily_target_pct or pos is None or pos_meta.get("target_done"):
+            return
+        d = pos.direction
+        px = b.close + (sp if d < 0 else 0)
+        open_pnl = (px - pos.entry) * d * value_per_unit(spec, px) * pos.lots
+        if (equity - guard.day_start) + open_pnl < guard.day_start * r.daily_target_pct / 100:
+            return
+        if r.daily_target_mode == "close_all":
+            finish(px, "daily target", b)
+            return
+        part = round(pos.lots * 0.5 / spec.volume_step) * spec.volume_step
+        if part >= spec.volume_min and pos.lots - part >= spec.volume_min:
+            pos_meta["pnl"] += close(part, px, b.time, "daily target partial")
+            pos.lots = round(pos.lots - part, 8)
+        be = pos.entry + d * pos.cost_per_unit
+        if (be - pos.sl) * d > 0:
+            pos.sl = be
+            guard.update_open_risk("bt", 0.0)
+        pos_meta["target_done"] = True
+
     for idx, b in enumerate(bars):
         sp = _spread(b, spec)
         guard.new_bar(b.time.date(), equity)
@@ -144,17 +184,7 @@ def run(bars: list[Bar], symbol: str, htf: str, ltf: str, cfg: Config) -> Result
             elif hit_tp:
                 exit_px, reason = pos.tp, "target"
             if exit_px is not None:
-                pos_meta["pnl"] += close(pos.lots, exit_px, b.time, reason)
-                s = pos_meta["sig"]
-                pnl = pos_meta["pnl"]
-                trades.append(TradeRecord(
-                    symbol, "BUY" if d > 0 else "SELL", s.time, pos_meta["entry_time"], b.time,
-                    round(pos.entry, 6), round(exit_px, 6), round(pos.initial_sl, 6), round(pos.tp, 6),
-                    pos_meta["lots0"], round(pnl, 2), round(pnl / pos_meta["risk_amt"], 3),
-                    round(pos_meta["risk_pct"], 3), round(pos_meta["cost_r"], 3), reason, s.reasons.get("pattern"), s.reasons.get("zone", ""),
-                    s.score, round(equity, 2)))
-                guard.on_close(pnl, "bt")
-                pos = None
+                finish(exit_px, reason, b)
             else:
                 act = manage(pos, b, eng.ltf_atr.value, cfg.management)
                 if act.close_fraction:
@@ -167,6 +197,7 @@ def run(bars: list[Bar], symbol: str, htf: str, ltf: str, cfg: Config) -> Result
                     pos.sl = act.new_sl
                     left = (pos.entry - pos.sl) * d * value_per_unit(spec, pos.entry) * pos.lots
                     guard.update_open_risk("bt", left)
+                daily_target(b, sp)
 
         # 3) the strategy sees the closed bar
         sig = eng.on_bar(b)

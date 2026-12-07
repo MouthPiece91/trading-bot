@@ -105,3 +105,22 @@ from 3R lock +2R and trail 12 x M15 ATR. Chosen on in-sample from 13 variants (t
 | $4k, runner to 5R | 36 | +1.27 | +81.4% | 4.2% |
 
 These returns come from a period that suited trend following. Plan around the simulated drawdowns, not these.
+
+## Update 7 Dec 2026: Felix's "20/20" daily target ($400 a day on $10,000)
+
+Tested as a 4% daily profit target (`risk.daily_target_pct: 4`, backtest only) on the active
+settings (Donchian H4, 2% risk, 4% daily limit, runner to 5R), $10,000 start:
+
+| Version | Jan 2024 to Jun 2025 | Jul 2025 to Dec 2026 | Biggest drop (later period) |
+| --- | --- | --- | --- |
+| No daily target (active) | +$1,810 (+18.1%) | +$10,018 (+100.2%) | -$1,131 (5.5%) |
+| Close the trade at +4% for the day | +$924 (+9.2%) | +$8,938 (+89.4%) | -$1,352 (6.9%) |
+| Close half at +4%, rest at break-even | +$1,955 (+19.5%) | +$10,341 (+103.4%) | -$1,214 (5.8%) |
+
+The strategy trades about 3 times a month, one trade at a time, so there is never a day with three
+open trades. Closing at the target cut profit roughly in half in the earlier period. Half-and-break-even
+was within noise of no target.
+
+Risking 20% a day ($2,000 on $10,000) with one trade at a time means 20% per trade, which the code's
+3% hard cap refuses. On the same trades it would have taken $10,000 down to $4,096 in 2024-25 (73.6%
+max drawdown); in simulations with the edge halved, half of all 3-year runs end below $5,000.
