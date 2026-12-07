@@ -50,7 +50,7 @@ def test_live_sends_sized_order(tmp_path, monkeypatch):
     fake = _runner(tmp_path, monkeypatch, is_live=True)
     (args,) = fake.placed
     symbol, direction, order, entry, sl, tp, lots = args[:7]
-    assert (symbol, direction, order, lots) == ("EURUSD", 1, "market", 0.5)
+    assert (symbol, direction, order, lots) == ("EURUSD", 1, "market", 0.25)  # 0.5% of 10k = $50 over 20 pips
 
 
 def test_real_account_refused_by_default(tmp_path, monkeypatch):
@@ -66,7 +66,7 @@ def test_cli_backtest_and_compare(tmp_path, monkeypatch, capsys):
     write_csv(walk(15000, 4), tmp_path / "data" / "EURUSD_M5.csv", 0.00001)
     cfgfile = tmp_path / "c.yaml"
     cfgfile.write_text("symbols:\n  EURUSD: {contract_size: 100000, point: 0.00001}\n"
-                       "risk: {max_drawdown_pct: 50, daily_loss_pct: 50}\n")
+                       "risk: {max_drawdown_pct: 50, daily_loss_pct: 10, max_cost_r: 0}\n")
     assert main(["--config", str(cfgfile), "backtest", "--symbol", "EURUSD", "--pair", "H1-M5"]) == 0
     assert list((tmp_path / "reports").glob("*_trades.csv"))
     assert main(["--config", str(cfgfile), "backtest", "--symbol", "EURUSD", "--compare"]) == 0

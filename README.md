@@ -6,8 +6,13 @@ the zone, then a candlestick confirmation from *The Candlestick Trading Bible* o
 the lower timeframe (H4 -> M15 or H1 -> M5). Full rules: [STRATEGY.md](STRATEGY.md).
 
 **Order of work: backtest -> dry run -> demo account -> real money.** The bot
-enforces the risk rules in code: 3% hard cap per trade, daily loss stop, max
-drawdown stop, trades-per-day limit, pause after a losing streak.
+enforces Felix's risk rules in code: 0.5% risk per trade (0.25% in a drawdown),
+a 2% daily limit that counts open risk as well as realised losses, 1:3 minimum
+reward to risk, a cost and spread filter, a max drawdown stop, and a 3% hard cap
+no setting can override. Details: [STRATEGY.md section 6](STRATEGY.md#6-risk-felixs-rules-december-2026).
+
+**Latest backtest (gold, 2024 to Dec 2026): no proven edge yet.** See
+[BACKTEST_RESULTS.md](BACKTEST_RESULTS.md) before trading anything.
 
 ## Setup (Windows)
 

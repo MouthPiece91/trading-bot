@@ -38,6 +38,7 @@ class TradeRecord:
     pnl: float
     r_multiple: float
     risk_pct: float
+    cost_r: float
     exit_reason: str
     pattern: str | None
     zone: str
@@ -104,20 +105,21 @@ def run(bars: list[Bar], symbol: str, htf: str, ltf: str, cfg: Config) -> Result
             elif s.direction < 0 and b.high >= s.entry:
                 fill = max(b.open, s.entry)
             if fill is not None:
-                ok, why = guard.can_trade(equity)
-                sizing = size_position(equity, fill, s.sl, spec, cfg.risk)
+                sizing = size_position(equity, fill, s.sl, spec, cfg.risk,
+                                       risk_pct=guard.current_risk_pct(equity), spread=sp)
+                ok, why = guard.can_open(equity, sizing.risk_amount) if sizing.lots > 0 else guard.can_trade(equity)
                 if not ok:
                     skip(why)
-                elif sizing.lots <= 0:
-                    skip(sizing.reason)
                 elif (fill - s.sl) * s.direction <= 0 or (s.tp - fill) * s.direction <= 0:
                     skip("price moved past stop or target before fill")
+                elif sizing.lots <= 0:
+                    skip(sizing.reason)
                 else:
                     cost = sp + 2 * spec.commission_per_lot_side / value_per_unit(spec, fill)
                     pos = OpenTrade(s.direction, fill, s.sl, s.tp, sizing.lots, s.sl, cost)
                     pos_meta = {"sig": s, "entry_time": b.time, "risk_amt": sizing.risk_amount,
-                                "risk_pct": sizing.risk_pct, "lots0": sizing.lots, "pnl": 0.0}
-                    guard.on_open()
+                                "risk_pct": sizing.risk_pct, "cost_r": sizing.cost_r, "lots0": sizing.lots, "pnl": 0.0}
+                    guard.on_open("bt", sizing.risk_amount)
                 pending = None
             elif age > s.expiry_bars:
                 skip("limit order expired")
@@ -145,9 +147,9 @@ def run(bars: list[Bar], symbol: str, htf: str, ltf: str, cfg: Config) -> Result
                     symbol, "BUY" if d > 0 else "SELL", s.time, pos_meta["entry_time"], b.time,
                     round(pos.entry, 6), round(exit_px, 6), round(pos.initial_sl, 6), round(pos.tp, 6),
                     pos_meta["lots0"], round(pnl, 2), round(pnl / pos_meta["risk_amt"], 3),
-                    round(pos_meta["risk_pct"], 3), reason, s.reasons.get("pattern"), s.reasons.get("zone", ""),
+                    round(pos_meta["risk_pct"], 3), round(pos_meta["cost_r"], 3), reason, s.reasons.get("pattern"), s.reasons.get("zone", ""),
                     s.score, round(equity, 2)))
-                guard.on_close(pnl)
+                guard.on_close(pnl, "bt")
                 pos = None
             else:
                 act = manage(pos, b, eng.ltf_atr.value, cfg.management)
@@ -159,6 +161,8 @@ def run(bars: list[Bar], symbol: str, htf: str, ltf: str, cfg: Config) -> Result
                         pos.lots = round(pos.lots - part, 8)
                 if act.new_sl is not None:
                     pos.sl = act.new_sl
+                    left = (pos.entry - pos.sl) * d * value_per_unit(spec, pos.entry) * pos.lots
+                    guard.update_open_risk("bt", left)
 
         # 3) the strategy sees the closed bar
         sig = eng.on_bar(b)

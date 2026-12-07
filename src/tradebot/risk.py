@@ -1,4 +1,16 @@
-"""Position sizing and account protection. Shared by backtest and live trading."""
+"""Position sizing and account protection. Shared by backtest and live trading.
+
+The risk engine answers one question before every order: "If this trade and every
+other open trade hit their stops right now, would today's loss still be inside the
+daily limit?" If not, the trade is refused. Everything else (per-trade risk,
+drawdown step-down, cost filter, losing-streak pause, max drawdown halt) sits on
+top of that rule.
+
+Limits that cannot be configured away:
+- HARD_CAP_PCT: no single trade may risk more than 3% of equity, whatever the config says.
+- Lot sizes are always rounded DOWN. If the broker's minimum lot would risk more than
+  allowed, the trade is skipped, never rounded up.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +18,7 @@ import math
 from dataclasses import dataclass
 from datetime import date
 
-from .config import RiskConfig, SymbolSpec
+from .config import HARD_CAP_PCT, RiskConfig, SymbolSpec
 
 
 def value_per_unit(spec: SymbolSpec, price: float) -> float:
@@ -22,32 +34,53 @@ class Sizing:
     risk_amount: float
     risk_pct: float
     reason: str = ""
+    cost_r: float = 0.0   # spread + commission as a fraction of the risk (0.1 = costs are 10% of 1R)
 
 
 def size_position(equity: float, entry: float, sl: float, spec: SymbolSpec, r: RiskConfig,
-                  value_override: float | None = None) -> Sizing:
-    """Lots so that hitting the stop loses `risk_pct` of equity (rounded DOWN)."""
-    if r.risk_pct > r.max_risk_pct or r.max_risk_pct > 3.0:
-        return Sizing(0, 0, 0, "risk setting above the 3% hard cap")
+                  value_override: float | None = None, risk_pct: float | None = None,
+                  spread: float | None = None) -> Sizing:
+    """Lots so that hitting the stop loses `risk_pct` of equity (rounded DOWN).
+
+    `risk_pct` overrides r.risk_pct (the Guard passes the stepped-down risk in a drawdown).
+    `spread` is the current spread in price units; it feeds the cost filter only, because
+    the entry price of a buy is already the ask.
+    """
+    pct_wanted = r.risk_pct if risk_pct is None else risk_pct
+    if pct_wanted > r.max_risk_pct or r.max_risk_pct > HARD_CAP_PCT:
+        return Sizing(0, 0, 0, f"risk setting above the cap ({min(r.max_risk_pct, HARD_CAP_PCT)}%)")
     dist = abs(entry - sl)
     if dist <= 0:
         return Sizing(0, 0, 0, "stop equals entry")
     vpu = value_override if value_override is not None else value_per_unit(spec, entry)
+    sp = spec.default_spread_points * spec.point if spread is None else spread
+    if spec.max_spread_points and sp > spec.max_spread_points * spec.point + 1e-12:
+        return Sizing(0, 0, 0, "spread too wide (news or thin market)")
+    commission_px = 2 * spec.commission_per_lot_side / vpu if vpu else 0.0
+    cost_r = (sp + commission_px) / dist
+    if r.max_cost_r and cost_r > r.max_cost_r:
+        return Sizing(0, 0, 0, f"costs above {r.max_cost_r:.0%} of the risk (stop too tight)", cost_r)
     per_lot = dist * vpu + 2 * spec.commission_per_lot_side
-    budget = equity * r.risk_pct / 100
+    budget = equity * pct_wanted / 100
     steps = math.floor(budget / per_lot / spec.volume_step + 1e-9)
     lots = min(round(steps * spec.volume_step, 8), spec.volume_max)
     if lots < spec.volume_min:
-        return Sizing(0, 0, 0, f"stop too wide for {r.risk_pct}% risk at minimum lot {spec.volume_min}")
+        return Sizing(0, 0, 0, f"stop too wide for {pct_wanted}% risk at minimum lot {spec.volume_min}", cost_r)
     actual = lots * per_lot
     pct = actual / equity * 100
     if pct > r.max_risk_pct + 1e-9:
-        return Sizing(0, 0, 0, "would exceed the hard risk cap")
-    return Sizing(lots, actual, pct)
+        return Sizing(0, 0, 0, "would exceed the per-trade risk cap", cost_r)
+    return Sizing(lots, actual, pct, "", cost_r)
 
 
 class Guard:
-    """Daily loss limit, max drawdown, trades per day, losing streaks."""
+    """Account-wide limits. Use ONE Guard per account, shared by every symbol.
+
+    Daily rule: realised loss today + risk still open on other trades + the new
+    trade's risk must stay within `daily_loss_pct` of the day's starting equity.
+    With 0.5% per trade and a 2% day, that is at most four full losses, and the
+    fourth is only allowed if the first three left room.
+    """
 
     def __init__(self, r: RiskConfig, starting_equity: float):
         self.r = r
@@ -60,6 +93,9 @@ class Guard:
         self.paused_day: date | None = None
         self.halted = False
         self.halt_reason = ""
+        self.open_risk: dict[str, float] = {}   # trade id -> money lost if its stop is hit now
+
+    # ------------------------------------------------------------------ #
 
     def new_bar(self, d: date, equity: float) -> None:
         if d != self.day:
@@ -69,10 +105,24 @@ class Guard:
         if equity <= ref * (1 - self.r.max_drawdown_pct / 100):
             self.halted, self.halt_reason = True, f"max drawdown {self.r.max_drawdown_pct}% reached"
 
+    def current_risk_pct(self, equity: float) -> float:
+        """Normal risk, or the reduced risk while equity is in a drawdown from its peak."""
+        r = self.r
+        if r.reduce_risk_drawdown_pct and equity <= self.peak * (1 - r.reduce_risk_drawdown_pct / 100):
+            return min(r.reduced_risk_pct, r.risk_pct)
+        return r.risk_pct
+
+    def daily_room(self, equity: float) -> float:
+        """Money that can still be put at risk today."""
+        cap = self.day_start * self.r.daily_loss_pct / 100
+        realised_loss = max(0.0, self.day_start - equity)
+        return cap - realised_loss - sum(self.open_risk.values())
+
     def can_trade(self, equity: float) -> tuple[bool, str]:
+        """Checks that do not depend on the size of the next trade."""
         if self.halted:
             return False, self.halt_reason
-        if equity <= self.day_start * (1 - self.r.daily_loss_pct / 100):
+        if self.daily_room(equity) <= 0:
             return False, "daily loss limit"
         if self.trades_today >= self.r.max_trades_per_day:
             return False, "max trades per day"
@@ -80,10 +130,28 @@ class Guard:
             return False, "losing streak pause"
         return True, ""
 
-    def on_open(self) -> None:
-        self.trades_today += 1
+    def can_open(self, equity: float, risk_amount: float) -> tuple[bool, str]:
+        ok, why = self.can_trade(equity)
+        if not ok:
+            return ok, why
+        if risk_amount > self.daily_room(equity) + 1e-9:
+            return False, "daily risk budget: not enough room left today"
+        return True, ""
 
-    def on_close(self, pnl: float) -> None:
+    # ------------------------------------------------------------------ #
+
+    def on_open(self, trade_id: str = "", risk_amount: float = 0.0) -> None:
+        self.trades_today += 1
+        if trade_id:
+            self.open_risk[trade_id] = risk_amount
+
+    def update_open_risk(self, trade_id: str, risk_amount: float) -> None:
+        """Call when a stop moves (break-even/trailing): the risk left may drop to zero."""
+        if trade_id in self.open_risk:
+            self.open_risk[trade_id] = max(0.0, risk_amount)
+
+    def on_close(self, pnl: float, trade_id: str = "") -> None:
+        self.open_risk.pop(trade_id, None)
         if pnl < 0:
             self.losses_in_row += 1
             if self.losses_in_row >= self.r.max_consecutive_losses:

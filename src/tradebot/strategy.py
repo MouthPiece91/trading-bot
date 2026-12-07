@@ -96,6 +96,8 @@ class Engine:
 
     def _target(self, direction: int, entry: float, sl: float) -> float | None:
         risk = abs(entry - sl)
+        if self.cfg.tp_mode == "fixed_rr":
+            return entry + direction * self.cfg.min_rr * risk
         for lv in self.liq.targets(direction, entry):
             rr = abs(lv.price - entry) / risk
             if self.cfg.tp_mode == "nearest":

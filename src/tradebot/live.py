@@ -26,8 +26,24 @@ from .strategy import Engine
 log = logging.getLogger("tradebot")
 
 
+def _balance() -> float:
+    """Balance if the broker API gives it (daily limit counts open trades by their stops), else equity."""
+    try:
+        return mt5.balance()
+    except Exception:  # noqa: BLE001 - older test doubles / brokers
+        return mt5.equity()
+
+
+def _spread_now(symbol: str) -> float | None:
+    try:
+        return mt5.spread_now(symbol)
+    except Exception:  # noqa: BLE001 - fall back to the configured typical spread
+        return None
+
+
 class Runner:
-    def __init__(self, cfg: Config, symbol: str, htf: str, ltf: str, live: bool, state_dir: Path):
+    def __init__(self, cfg: Config, symbol: str, htf: str, ltf: str, live: bool, state_dir: Path,
+                 guard: Guard | None = None):
         cfg = cfg.for_symbol(symbol) if symbol in cfg.symbols else cfg
         self.cfg, self.symbol, self.htf, self.ltf, self.live = cfg, symbol, htf, ltf, live
         self.engine = Engine(cfg.strategy, htf, ltf)
@@ -35,7 +51,7 @@ class Runner:
         self.trades: dict[str, dict] = json.loads(self.state_path.read_text()) if self.state_path.exists() else {}
         self.pending: dict[int, int] = {}  # order ticket -> bars waited
         self.last_time: datetime | None = None
-        self.guard: Guard | None = None
+        self.guard: Guard | None = guard   # share ONE guard across symbols: the daily limit is per account
 
     def _save(self) -> None:
         self.state_path.write_text(json.dumps(self.trades, indent=2, default=str))
@@ -45,8 +61,8 @@ class Runner:
         for b in hist:
             self.engine.on_bar(b)  # build context only; old signals are ignored
         self.last_time = hist[-1].time if hist else None
-        start = self.cfg.risk.initial_balance or mt5.equity()
-        self.guard = Guard(self.cfg.risk, start)
+        if self.guard is None:
+            self.guard = Guard(self.cfg.risk, self.cfg.risk.initial_balance or mt5.equity())
         log.info("%s %s-%s warmed up on %d bars (last %s)", self.symbol, self.htf, self.ltf, len(hist), self.last_time)
 
     def poll(self) -> None:
@@ -56,7 +72,7 @@ class Runner:
                 self.on_bar(b)
 
     def on_bar(self, b) -> None:
-        eq = mt5.equity()
+        eq = _balance()
         self.guard.new_bar(b.time.date(), eq)
         self._manage(b)
         self._expire_pending()
@@ -68,14 +84,19 @@ class Runner:
         if mt5.my_positions(self.symbol) or mt5.my_orders(self.symbol):
             log.info("[%s] %s %s signal skipped: already in a trade", tag, self.symbol, side)
             return
-        ok, why = self.guard.can_trade(eq)
+        spec = self.cfg.spec(self.symbol) if self.symbol in self.cfg.symbols else mt5.spec(self.symbol)
+        if spec.unlock_equity and eq < spec.unlock_equity:
+            log.info("[%s] %s %s signal skipped: symbol unlocks at equity %.0f", tag, self.symbol, side,
+                     spec.unlock_equity)
+            return
+        broker = mt5.spec(self.symbol)
+        spec.volume_min, spec.volume_step, spec.volume_max = broker.volume_min, broker.volume_step, broker.volume_max
+        sizing = size_position(eq, sig.entry, sig.sl, spec, self.cfg.risk,
+                               value_override=mt5.value_per_unit(self.symbol),
+                               risk_pct=self.guard.current_risk_pct(eq), spread=_spread_now(self.symbol))
+        ok, why = self.guard.can_open(eq, sizing.risk_amount) if sizing.lots > 0 else (False, sizing.reason)
         if not ok:
             log.info("[%s] %s %s signal skipped: %s", tag, self.symbol, side, why)
-            return
-        sizing = size_position(eq, sig.entry, sig.sl, mt5.spec(self.symbol), self.cfg.risk,
-                               value_override=mt5.value_per_unit(self.symbol))
-        if sizing.lots <= 0:
-            log.info("[%s] %s %s signal skipped: %s", tag, self.symbol, side, sizing.reason)
             return
         log.info("[%s] %s %s %s entry %.5f SL %.5f TP %.5f (R:R %.1f) lots %.2f risk %.2f%% | %s",
                  tag, self.symbol, side, sig.order, sig.entry, sig.sl, sig.tp, sig.rr, sizing.lots,
@@ -86,7 +107,7 @@ class Runner:
                            f"tb {sig.reasons.get('pattern') or 'zone'}")
         if sig.order == "limit":
             self.pending[ticket] = 0
-        self.guard.on_open()
+        self.guard.on_open(f"{self.symbol}:{ticket}", sizing.risk_amount)
 
     def _expire_pending(self) -> None:
         for o in mt5.my_orders(self.symbol):
@@ -103,7 +124,7 @@ class Runner:
             if tk not in open_now:  # closed by stop/target since the last bar
                 self.trades.pop(tk)
                 pnl = mt5.closed_pnl(int(tk))
-                self.guard.on_close(pnl)
+                self.guard.on_close(pnl, f"{self.symbol}:{tk}")
                 log.info("%s ticket %s closed, result %.2f", self.symbol, tk, pnl)
         for tk, p in open_now.items():
             if tk not in self.trades:
@@ -126,6 +147,8 @@ class Runner:
             if act.note:
                 log.info("[%s] %s ticket %s: %s", "LIVE" if self.live else "DRY RUN", self.symbol, tk, act.note)
             self.trades[tk] = asdict(t)
+            vpu = mt5.value_per_unit(self.symbol)
+            self.guard.open_risk[f"{self.symbol}:{tk}"] = max(0.0, (t.entry - t.sl) * t.direction * vpu * p.volume)
         self._save()
 
 
@@ -140,7 +163,8 @@ def run(cfg: Config, targets: list[tuple[str, str, str]], live: bool, poll_secon
     if live and not mt5.is_demo() and not allow_real:
         raise SystemExit("Refusing to trade a REAL account. Test on DEMO first, then set "
                          "allow_real_account: true in config.yaml when you are ready.")
-    runners = [Runner(cfg, s, h, l, live, logs) for s, h, l in targets]
+    shared = Guard(cfg.risk, cfg.risk.initial_balance or mt5.equity())
+    runners = [Runner(cfg, s, h, l, live, logs, shared) for s, h, l in targets]
     for r in runners:
         r.warm_up()
     log.info("Running %s. Create a file named STOP here to stop.", "LIVE" if live else "DRY RUN")
