@@ -127,19 +127,19 @@ small loss.
 
 ---
 
-## 6. Risk (Felix's rules, December 2026)
+## 6. Risk (Felix's rules, updated 7 December 2026)
 
 | Rule | Setting | What the code does |
 | --- | --- | --- |
-| Risk per trade | `risk_pct: 0.5` | Lots rounded **down** so a stop-out loses at most 0.5% (spread and commission included). |
-| Drawdown step-down | `reduced_risk_pct: 0.25`, `reduce_risk_drawdown_pct: 3` | 3% below the equity peak, risk drops to 0.25% until a new peak. |
-| Daily limit | `daily_loss_pct: 2` | Before every order: realised loss today + risk still open on every trade + the new trade's risk must fit in 2% of the day's starting equity. A trade moved to break-even frees its share. |
-| Reward to risk | `min_rr: 3` | No trade unless the target is at least 3x the stop distance. `tp_mode: fixed_rr` targets exactly 3R. |
+| Risk per trade | `risk_pct: 2` | Lots rounded **down** so a stop-out loses at most 2% (spread and commission included). |
+| Drawdown step-down | `reduced_risk_pct: 1`, `reduce_risk_drawdown_pct: 3` | 3% below the equity peak, risk drops to 1% until a new peak. |
+| Daily limit | `daily_loss_pct: 4` | Before every order: realised loss today + risk still open on every trade + the new trade's risk must fit in 4% of the day's starting equity. A trade moved to break-even frees its share. |
+| Reward to risk | `min_rr: 3` | 3R is the floor, never the ceiling. `management.mode: runner` moves the stop to break-even at 1.5R, locks +2R at 3R and trails behind price up to the strategy's target (`tp_r: 5`). |
 | Cost filter | `max_cost_r: 0.15` | Skips a trade when spread + commission are more than 15% of the risk. Tight stops on gold fail this. |
 | Spread filter | `max_spread_points` per symbol | Skips entries while the spread is abnormally wide (news, rollover). |
 | Minimum lot | broker's `volume_min` | If even the minimum lot risks more than allowed, the trade is skipped, never rounded up. |
 | Losing streak | `max_consecutive_losses: 3` | No new trades for the rest of the day. |
-| Max drawdown | `max_drawdown_pct: 8` (from peak) | Bot stops completely until a person reviews and restarts it. |
+| Max drawdown | `max_drawdown_pct: 20` (from peak) | Bot stops completely until a person reviews and restarts it. |
 | Hard cap | code constant, 3% | No config can make one trade risk more than 3%. |
 | One account, one budget | shared `Guard` | In live trading every symbol shares the same daily limit. |
 | Growing into more markets | `unlock_equity` per symbol | Live bot ignores a symbol until equity reaches its unlock level. Gold is unlocked from the start. |

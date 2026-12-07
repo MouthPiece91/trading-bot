@@ -382,3 +382,16 @@ def test_time_stop_closes_trade_in_backtest():
     finally:
         btm.make_engine = orig
     assert len(res.trades) == 1 and res.trades[0].exit_reason == "time stop"
+
+
+def test_runner_breakeven_then_lock_and_trail():
+    m = ManagementConfig("runner", trail_atr=1.0, be_at_r=1.5, trail_from_r=3.0, lock_r=2.0)
+    t = OpenTrade(1, 100, 98, 110, 1.0, 98)                      # 1R = 2
+    assert manage(t, bar(100, 102.9, 99.9, 102.5), 0.5, m).new_sl is None          # 1.45R: nothing
+    a = manage(t, bar(102, 103.1, 101.9, 103), 0.5, m)
+    assert a.new_sl == 100                                       # 1.55R: break-even
+    t.sl = a.new_sl
+    a = manage(t, bar(103, 106.2, 102.9, 106), 0.5, m)
+    assert a.new_sl == 105.5                                     # 3.1R: trail 106 - 0.5 beats the +2R lock (104)
+    t.sl = a.new_sl
+    assert manage(t, bar(106, 106.1, 104, 104.5), 0.5, m).new_sl is None           # never moves back

@@ -30,6 +30,7 @@ def _utc(t: datetime, offset: int) -> datetime:
 
 
 def _signal(b: Bar, direction: int, sl: float, rr: float, name: str, hold: int = 0, **why) -> Signal:
+    """rr = target in R. Strategies pass max(min_rr, params['tp_r']) so 3R stays the floor."""
     entry = b.close
     risk = abs(entry - sl)
     return Signal(b.time, direction, "market", entry, sl, entry + direction * rr * risk, 1, 0,
@@ -144,7 +145,7 @@ class DonchianBreakout:
             direction = 1 if up else -1 if down else 0
             if direction and (not self.p["use_trend"] or direction == trend):
                 sl = b.close - direction * self.p["atr_mult"] * self.htf_atr.value
-                sig = _signal(b, direction, sl, self.cfg.min_rr, "donchian")
+                sig = _signal(b, direction, sl, max(self.cfg.min_rr, self.p.get("tp_r", 0)), "donchian")
         self.highs.append(done.high)
         self.lows.append(done.low)
         return sig
@@ -190,7 +191,7 @@ class RsiPullback:
         trend = 1 if done.close > self.ema.value else -1
         if trend > 0 and rsi < self.p["low"] or trend < 0 and rsi > self.p["high"]:
             sl = b.close - trend * self.p["atr_mult"] * self.htf_atr.value
-            return _signal(b, trend, sl, self.cfg.min_rr, "rsi_pullback")
+            return _signal(b, trend, sl, max(self.cfg.min_rr, self.p.get("tp_r", 0)), "rsi_pullback")
         return None
 
 

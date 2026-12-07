@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 
 ENTRY_MODES = ("confirm_close", "confirm_50", "zone_limit")
-MANAGEMENT_MODES = ("none", "breakeven", "breakeven_partial", "trail")
+MANAGEMENT_MODES = ("none", "breakeven", "breakeven_partial", "trail", "runner")
 HARD_CAP_PCT = 3.0   # no config can make one trade risk more than this
 TP_MODES = ("nearest", "first_meeting_rr", "fixed_rr", "at_least_rr")
 ALL_PATTERNS = ("pin_bar", "engulfing", "inside_bar_false_breakout", "morning_star", "evening_star",
@@ -50,6 +50,10 @@ class ManagementConfig:
     be_trigger: float = 0.6
     partial_pct: float = 0.25
     trail_atr: float = 1.0
+    # runner mode (Felix: 3R is the floor, take more when the market gives it):
+    be_at_r: float = 1.5             # stop to break-even once profit reaches this many R
+    trail_from_r: float = 3.0        # from this profit (in R) on, trail the stop trail_atr x ATR behind price
+    lock_r: float = 2.0              # ...and never let the stop sit below +lock_r R after that
 
 
 @dataclass

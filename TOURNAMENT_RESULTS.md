@@ -76,3 +76,32 @@ took none. Gold's volatility roughly tripled from 2024 to 2026; if it calms, sto
 To switch the bot: in `config.yaml` set
 `strategy: {name: donchian, params: {n: 20, use_trend: true, atr_mult: 2.0}}` and
 `live_targets: [{symbol: XAUUSD, pair: H4-M15}]`.
+
+## Update 7 Dec 2026: Felix's live settings (2% per trade, 4% daily, 3R as a floor)
+
+Raising the daily limit from 2% to 4% or 5% changed nothing: with one trade at a time it never
+blocked a trade. Risk per trade drives the results. Donchian H4, out-of-sample, break-even at 50%:
+
+| Risk per trade | $100k net | Max DD | $10k net | Trades at $10k |
+| --- | --- | --- | --- | --- |
+| 0.5% | +21.1% | 2.4% | +3.6% | 10 |
+| 1% | +41.7% | 4.3% | +30.8% | 46 |
+| 2% | +88.7% | 6.7% | +74.0% | 54 |
+
+Simulated 3 years (trades resampled from 2024-26), 1-in-20 worst drawdown at 2% risk: 24% if the
+edge is as tested, 37% if it is half as good, 56% if there is none.
+
+**Letting winners run** (`management.mode: runner`, target `tp_r`): stop to break-even at 1.5R, then
+from 3R lock +2R and trail 12 x M15 ATR. Chosen on in-sample from 13 variants (tp_r 3/5/8/none x trail
+4/8/12 M15 ATRs) at 2% risk; winner tp_r 5, trail 12: in-sample +21.2% vs +9.7% for fixed 3R.
+
+| Out-of-sample, 2% risk, 4% daily | Trades | Avg R | Net | Max DD |
+| --- | --- | --- | --- | --- |
+| $100k, fixed 3R + break-even | 54 | +0.76 | +88.7% | 6.7% |
+| $100k, runner to 5R | 43 | +0.96 | +96.8% | 6.7% |
+| $10k, fixed 3R + break-even | 54 | +0.76 | +74.0% | 6.0% |
+| $10k, runner to 5R | 43 | +0.96 | +100.2% | 5.5% |
+| $4k, fixed 3R + break-even | 46 | +1.05 | +85.9% | 4.2% |
+| $4k, runner to 5R | 36 | +1.27 | +81.4% | 4.2% |
+
+These returns come from a period that suited trend following. Plan around the simulated drawdowns, not these.
