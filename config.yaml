@@ -4,6 +4,10 @@
 starting_balance: 10000        # backtest only; live uses your MT5 equity
 
 strategy:
+  # Active strategy (Dec 2026 tournament winner): H4 trend breakout. Felix's original
+  # liquidity strategy is still here: set name: liquidity to run it.
+  name: donchian               # liquidity | donchian | session_breakout | rsi_pullback
+  params: {n: 20, use_trend: true, atr_mult: 2.0, tp_r: 5}   # 20-candle channel, 200 EMA filter, stop 2x ATR, target 5R
   swing_len_htf: 3             # bars each side of a higher-timeframe swing
   swing_len_ltf: 2
   zone_depth: 0.5              # Felix's rule: price must trade 50% into the zone
@@ -20,22 +24,32 @@ strategy:
   entry_mode: confirm_close    # confirm_close | confirm_50 | zone_limit
   limit_expiry: 6              # LTF bars a limit order waits
   sl_buffer_atr: 0.1
-  min_rr: 2.0                  # book: never take less than 2:1
-  tp_mode: nearest             # nearest | first_meeting_rr
+  min_rr: 3.0                  # Felix: 1:3 reward to risk minimum on every trade
+  tp_mode: fixed_rr            # nearest | first_meeting_rr | fixed_rr (target = exactly min_rr x risk)
 
 management:
-  mode: breakeven_partial      # none | breakeven | breakeven_partial | trail
+  # Felix: 3R is the floor, not a fixed target. runner = stop to break-even at 1.5R, then from 3R
+  # the stop locks +2R and trails 12 x M15 ATR behind price, up to the 5R target.
+  mode: runner                 # none | breakeven | breakeven_partial | trail | runner
+  be_at_r: 1.5
+  trail_from_r: 3.0
+  lock_r: 2.0
   be_trigger: 0.6              # at 60% of the way to TP...
   partial_pct: 0.25            # ...move stop to break-even (+costs) and close 25%
-  trail_atr: 1.0
+  trail_atr: 12.0             # in lower-timeframe (M15) ATRs, roughly 3 H4 ATRs
 
 risk:
+  # Felix's rules (updated 7 Dec 2026): 2% per trade, max 4% a day, 1:3 minimum.
   account_type: personal       # personal | prop
-  risk_pct: 1.0                # personal 1-2%, prop 0.5-1%
-  max_risk_pct: 3.0            # hard cap; the code refuses more than 3%
-  daily_loss_pct: 4.0          # prop: set below the firm's daily limit
-  max_drawdown_pct: 8.0        # prop: set below the firm's max loss
-  drawdown_reference: initial  # initial | peak (match your prop firm's rule)
+  risk_pct: 2.0                # normal risk per trade
+  reduced_risk_pct: 1.0        # risk per trade while in a drawdown (below)
+  reduce_risk_drawdown_pct: 3.0  # drop to reduced_risk_pct when equity is 3% below its peak; back at a new peak
+  max_risk_pct: 2.0            # per-trade cap; the code never allows more than 3% whatever this says
+  daily_loss_pct: 4.0          # realised loss today + open risk + the new trade's risk must fit in 4%
+  max_cost_r: 0.15             # skip trades where spread + commission > 15% of the risk (stop too tight)
+  max_drawdown_pct: 20.0       # stop trading completely; restart only after a review.
+                               # At 2% risk, simulations put the 1-in-20 bad-luck drawdown near 24%.
+  drawdown_reference: peak     # initial | peak (match your prop firm's rule)
   max_trades_per_day: 3
   max_consecutive_losses: 3    # pause for the rest of the day
   initial_balance: 0           # prop: the challenge's starting balance; 0 = equity when the bot starts
@@ -44,17 +58,21 @@ risk:
 #   tradebot specs --symbol <NAME>
 # because brokers differ (and symbol names can have suffixes like XAUUSD.m).
 symbols:
-  EURUSD: {contract_size: 100000, point: 0.00001, conversion: direct, default_spread_points: 10}
-  GBPUSD: {contract_size: 100000, point: 0.00001, conversion: direct, default_spread_points: 12}
-  USDJPY: {contract_size: 100000, point: 0.001, conversion: divide_by_price, default_spread_points: 12}
-  XAUUSD: {contract_size: 100, point: 0.01, conversion: direct, default_spread_points: 25}
-  US30:   {contract_size: 1, point: 0.01, conversion: direct, default_spread_points: 200}
-  NAS100: {contract_size: 1, point: 0.01, conversion: direct, default_spread_points: 150}
-  "Volatility 75 Index": {contract_size: 1, point: 0.0001, conversion: direct, volume_min: 0.001,
+  # unlock_equity: the live bot only trades a symbol once the account reaches this size.
+  # Gold first; everything else stays locked until the account has grown.
+  EURUSD: {unlock_equity: 25000, contract_size: 100000, point: 0.00001, conversion: direct, default_spread_points: 10}
+  GBPUSD: {unlock_equity: 25000, contract_size: 100000, point: 0.00001, conversion: direct, default_spread_points: 12}
+  USDJPY: {unlock_equity: 25000, contract_size: 100000, point: 0.001, conversion: divide_by_price, default_spread_points: 12}
+  # Gold: 0.01 lot = 1 oz = $1 per $1 move (same as one CME 1-ounce gold future, 1OZ).
+  # Spread 40 points = $0.40, the median in Dukascopy tick data 2024-2026. Re-check with your broker.
+  XAUUSD: {contract_size: 100, point: 0.01, conversion: direct, default_spread_points: 40,
+           max_spread_points: 150, commission_per_lot_side: 25}
+  US30:   {unlock_equity: 25000, contract_size: 1, point: 0.01, conversion: direct, default_spread_points: 200}
+  NAS100: {unlock_equity: 25000, contract_size: 1, point: 0.01, conversion: direct, default_spread_points: 150}
+  "Volatility 75 Index": {unlock_equity: 25000, contract_size: 1, point: 0.0001, conversion: direct, volume_min: 0.001,
                           volume_step: 0.001, default_spread_points: 2000, sessions: false}
 
 # Live / paper trading. Start with: tradebot live   (dry run, no orders)
 live_targets:
-  - {symbol: XAUUSD, pair: H1-M5}
-  - {symbol: EURUSD, pair: H4-M15}
+  - {symbol: XAUUSD, pair: H4-M15}
 allow_real_account: false      # keep false until DEMO results match the backtest

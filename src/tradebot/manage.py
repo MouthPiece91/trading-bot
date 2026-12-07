@@ -35,6 +35,8 @@ class Action:
 def manage(t: OpenTrade, b: Bar, atr: float | None, m: ManagementConfig) -> Action:
     if m.mode == "none":
         return Action()
+    if m.mode == "runner":
+        return _runner(t, b, atr, m)
     d = t.direction
     trigger = t.entry + d * m.be_trigger * abs(t.tp - t.entry)
     best = b.high if d > 0 else b.low
@@ -57,3 +59,26 @@ def manage(t: OpenTrade, b: Bar, atr: float | None, m: ManagementConfig) -> Acti
             act.new_sl = trail
             act.note = "trailing stop"
     return act
+
+
+def _runner(t: OpenTrade, b: Bar, atr: float | None, m: ManagementConfig) -> Action:
+    """Break-even at be_at_r; from trail_from_r on, lock lock_r and trail trail_atr x ATR behind the close."""
+    d = t.direction
+    risk = abs(t.entry - t.initial_sl)
+    if risk <= 0:
+        return Action()
+    best_r = ((b.high if d > 0 else b.low) - t.entry) * d / risk
+    candidates = []
+    if best_r >= m.be_at_r:
+        candidates.append(t.entry + d * t.cost_per_unit)
+        t.be_done = True
+    if best_r >= m.trail_from_r:
+        candidates.append(t.entry + d * m.lock_r * risk)
+        if atr:
+            candidates.append(b.close - d * m.trail_atr * atr)
+    if not candidates:
+        return Action()
+    new = max(candidates) if d > 0 else min(candidates)
+    if (new - t.sl) * d > 0:
+        return Action(new_sl=new, note="runner stop")
+    return Action()

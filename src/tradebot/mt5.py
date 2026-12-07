@@ -87,6 +87,17 @@ def equity() -> float:
     return float(api().account_info().equity)
 
 
+def balance() -> float:
+    """Closed-trade balance (no floating P&L): the daily limit counts open trades by their stops."""
+    return float(api().account_info().balance)
+
+
+def spread_now(symbol: str) -> float:
+    """Current ask - bid in price units."""
+    t = api().symbol_info_tick(symbol)
+    return float(t.ask - t.bid)
+
+
 def account_summary() -> str:
     a = api().account_info()
     kind = {0: "DEMO", 1: "CONTEST", 2: "REAL"}.get(a.trade_mode, str(a.trade_mode))

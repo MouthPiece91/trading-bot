@@ -109,8 +109,8 @@ Each setup gets points; it must reach `min_confluence` to trade.
     (pure sniper; for comparison).
 - **Stop loss:** beyond the far edge of the POI zone or the sweep wick, whichever
   is further, plus `sl_buffer_atr` x ATR.
-- **Take profit:** nearest opposing liquidity. If reward/risk < `min_rr` (2.0,
-  book's minimum) the trade is skipped.
+- **Take profit:** nearest opposing liquidity. If reward/risk < `min_rr` (3.0,
+  Felix's minimum) the trade is skipped. `tp_mode: fixed_rr` sets the target at exactly 3R instead.
 
 ---
 
@@ -127,24 +127,26 @@ small loss.
 
 ---
 
-## 6. Risk (agreed limits)
+## 6. Risk (Felix's rules, updated 7 December 2026)
 
-| Setting | Personal | Prop firm |
+| Rule | Setting | What the code does |
 | --- | --- | --- |
-| Risk per trade | 1-2% | 0.5-1% |
-| Hard cap per trade (code refuses above) | 3% | 3% |
-| Daily loss stop | configurable | set below the firm's rule (e.g. 4% if firm is 5%) |
-| Max total drawdown stop | configurable | set below the firm's rule |
-| Max trades per day | `max_trades_per_day` | same |
-| Pause after consecutive losses | `max_consecutive_losses` | same |
+| Risk per trade | `risk_pct: 2` | Lots rounded **down** so a stop-out loses at most 2% (spread and commission included). |
+| Drawdown step-down | `reduced_risk_pct: 1`, `reduce_risk_drawdown_pct: 3` | 3% below the equity peak, risk drops to 1% until a new peak. |
+| Daily limit | `daily_loss_pct: 4` | Before every order: realised loss today + risk still open on every trade + the new trade's risk must fit in 4% of the day's starting equity. A trade moved to break-even frees its share. |
+| Reward to risk | `min_rr: 3` | 3R is the floor, never the ceiling. `management.mode: runner` moves the stop to break-even at 1.5R, locks +2R at 3R and trails behind price up to the strategy's target (`tp_r: 5`). |
+| Cost filter | `max_cost_r: 0.15` | Skips a trade when spread + commission are more than 15% of the risk. Tight stops on gold fail this. |
+| Spread filter | `max_spread_points` per symbol | Skips entries while the spread is abnormally wide (news, rollover). |
+| Minimum lot | broker's `volume_min` | If even the minimum lot risks more than allowed, the trade is skipped, never rounded up. |
+| Losing streak | `max_consecutive_losses: 3` | No new trades for the rest of the day. |
+| Max drawdown | `max_drawdown_pct: 20` (from peak) | Bot stops completely until a person reviews and restarts it. |
+| Hard cap | code constant, 3% | No config can make one trade risk more than 3%. |
+| One account, one budget | shared `Guard` | In live trading every symbol shares the same daily limit. |
+| Growing into more markets | `unlock_equity` per symbol | Live bot ignores a symbol until equity reaches its unlock level. Gold is unlocked from the start. |
 
-Final risk numbers will be set from the backtest's longest losing streak, not from
-feel.
-
-The high-risk "full margin" mode is **not** in v1. When added it will run on a
-separate account with its own monthly budget and hard limits.
-
----
+The daily limit is enforced on stop-loss distances. A price gap through a stop (weekend
+open, major news) can still lose more than planned. The spread filter and avoiding
+holding through the weekend reduce this; nothing removes it.
 
 ## 7. Where the book and this method disagree (be aware)
 

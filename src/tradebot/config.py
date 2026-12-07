@@ -8,13 +8,17 @@ from pathlib import Path
 import yaml
 
 ENTRY_MODES = ("confirm_close", "confirm_50", "zone_limit")
-MANAGEMENT_MODES = ("none", "breakeven", "breakeven_partial", "trail")
+MANAGEMENT_MODES = ("none", "breakeven", "breakeven_partial", "trail", "runner")
+HARD_CAP_PCT = 3.0   # no config can make one trade risk more than this
+TP_MODES = ("nearest", "first_meeting_rr", "fixed_rr", "at_least_rr")
 ALL_PATTERNS = ("pin_bar", "engulfing", "inside_bar_false_breakout", "morning_star", "evening_star",
                 "tweezer_bottom", "tweezer_top", "dragonfly_doji", "gravestone_doji")
 
 
 @dataclass
 class StrategyConfig:
+    name: str = "liquidity"          # liquidity (Felix's) | session_breakout | donchian | rsi_pullback
+    params: dict = field(default_factory=dict)   # settings for the non-liquidity strategies
     swing_len_htf: int = 3
     swing_len_ltf: int = 2
     zone_depth: float = 0.5
@@ -36,8 +40,8 @@ class StrategyConfig:
     entry_mode: str = "confirm_close"
     limit_expiry: int = 6            # LTF bars a limit order stays open
     sl_buffer_atr: float = 0.1
-    min_rr: float = 2.0
-    tp_mode: str = "nearest"         # nearest | first_meeting_rr
+    min_rr: float = 3.0              # Felix: 1:3 reward to risk minimum
+    tp_mode: str = "nearest"         # nearest | first_meeting_rr | fixed_rr (target exactly min_rr x risk)
 
 
 @dataclass
@@ -46,16 +50,26 @@ class ManagementConfig:
     be_trigger: float = 0.6
     partial_pct: float = 0.25
     trail_atr: float = 1.0
+    # runner mode (Felix: 3R is the floor, take more when the market gives it):
+    be_at_r: float = 1.5             # stop to break-even once profit reaches this many R
+    trail_from_r: float = 3.0        # from this profit (in R) on, trail the stop trail_atr x ATR behind price
+    lock_r: float = 2.0              # ...and never let the stop sit below +lock_r R after that
 
 
 @dataclass
 class RiskConfig:
     account_type: str = "personal"   # personal | prop
-    risk_pct: float = 1.0
-    max_risk_pct: float = 3.0        # hard cap; the bot refuses anything above
-    daily_loss_pct: float = 4.0
+    risk_pct: float = 0.5            # Felix: 0.25-0.5% per trade
+    reduced_risk_pct: float = 0.25   # used while equity is reduce_risk_drawdown_pct below its peak
+    reduce_risk_drawdown_pct: float = 3.0   # 0 = never step down
+    max_risk_pct: float = 0.5        # per-trade cap; can never exceed HARD_CAP_PCT (3%)
+    daily_loss_pct: float = 2.0      # realised loss + open risk + new risk must fit inside this
     max_drawdown_pct: float = 8.0
-    drawdown_reference: str = "initial"  # initial | peak
+    drawdown_reference: str = "peak"  # initial | peak
+    max_cost_r: float = 0.15         # skip if spread + commission exceed 15% of the risk
+    max_margin_use: float = 0.9      # never tie up more than 90% of equity as margin
+    daily_target_pct: float = 0      # BACKTEST ONLY: daily profit target (0 = off)
+    daily_target_mode: str = "close_all"   # close_all | close_half_be
     max_trades_per_day: int = 3
     max_consecutive_losses: int = 3  # pause for the rest of the day
     initial_balance: float = 0.0     # prop: the account's starting balance (0 = equity when bot starts)
@@ -72,6 +86,9 @@ class SymbolSpec:
     commission_per_lot_side: float = 0.0
     default_spread_points: float = 10
     sessions: bool = True            # false for 24/7 synthetic indices: no session liquidity
+    max_spread_points: float = 0     # refuse entries when the spread is wider (0 = no limit)
+    unlock_equity: float = 0         # live: only trade this symbol once equity reaches this
+    margin_rate: float = 0           # margin as a fraction of position value (1.0 = no leverage); 0 = not checked
 
 
 @dataclass
@@ -104,8 +121,18 @@ class Config:
             raise ValueError(f"entry_mode must be one of {ENTRY_MODES}")
         if m.mode not in MANAGEMENT_MODES:
             raise ValueError(f"management mode must be one of {MANAGEMENT_MODES}")
-        if not 0 < r.risk_pct <= r.max_risk_pct <= 3.0:
-            raise ValueError("risk_pct must be > 0 and <= max_risk_pct, and max_risk_pct can never exceed 3%")
+        if not 0 < r.risk_pct <= r.max_risk_pct <= HARD_CAP_PCT:
+            raise ValueError(f"risk_pct must be > 0 and <= max_risk_pct, and max_risk_pct can never exceed {HARD_CAP_PCT}%")
+        if not 0 < r.reduced_risk_pct <= r.risk_pct:
+            raise ValueError("reduced_risk_pct must be > 0 and no more than risk_pct")
+        if not 0 < r.daily_loss_pct <= 10:
+            raise ValueError("daily_loss_pct must be between 0 and 10")
+        if r.daily_loss_pct < r.risk_pct:
+            raise ValueError("daily_loss_pct is smaller than one trade's risk: no trade could ever open")
+        if s.tp_mode not in TP_MODES:
+            raise ValueError(f"tp_mode must be one of {TP_MODES}")
+        if s.min_rr < 1:
+            raise ValueError("min_rr below 1 means risking more than the target")
         if not 0 < s.zone_depth <= 1:
             raise ValueError("zone_depth must be between 0 and 1")
         bad = set(s.patterns) - set(ALL_PATTERNS)
