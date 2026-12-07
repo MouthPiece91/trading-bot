@@ -20,7 +20,8 @@ from .bars import Bar
 from .config import Config
 from .manage import OpenTrade, manage
 from .risk import Guard, size_position, value_per_unit
-from .strategy import Engine, Signal
+from .strategies import make_engine
+from .strategy import Signal
 
 
 @dataclass
@@ -69,7 +70,7 @@ def _spread(b: Bar, spec) -> float:
 
 def run(bars: list[Bar], symbol: str, htf: str, ltf: str, cfg: Config) -> Result:
     spec = cfg.spec(symbol)
-    eng = Engine(cfg.strategy, htf, ltf)
+    eng = make_engine(cfg.strategy, htf, ltf)
     guard = Guard(cfg.risk, cfg.starting_balance)
     equity = cfg.starting_balance
     trades: list[TradeRecord] = []
@@ -117,7 +118,7 @@ def run(bars: list[Bar], symbol: str, htf: str, ltf: str, cfg: Config) -> Result
                 else:
                     cost = sp + 2 * spec.commission_per_lot_side / value_per_unit(spec, fill)
                     pos = OpenTrade(s.direction, fill, s.sl, s.tp, sizing.lots, s.sl, cost)
-                    pos_meta = {"sig": s, "entry_time": b.time, "risk_amt": sizing.risk_amount,
+                    pos_meta = {"sig": s, "entry_time": b.time, "entry_index": idx, "risk_amt": sizing.risk_amount,
                                 "risk_pct": sizing.risk_pct, "cost_r": sizing.cost_r, "lots0": sizing.lots, "pnl": 0.0}
                     guard.on_open("bt", sizing.risk_amount)
                 pending = None
@@ -133,7 +134,10 @@ def run(bars: list[Bar], symbol: str, htf: str, ltf: str, cfg: Config) -> Result
             hit_sl = lo <= pos.sl if d > 0 else hi >= pos.sl
             hit_tp = hi >= pos.tp if d > 0 else lo <= pos.tp
             exit_px = reason = None
-            if hit_sl:
+            held = idx - pos_meta["entry_index"]
+            if pos_meta["sig"].max_hold_bars and held >= pos_meta["sig"].max_hold_bars:
+                exit_px, reason = b.open + (sp if d < 0 else 0), "time stop"   # flat at this bar's open
+            elif hit_sl:
                 gap = b.open + (sp if d < 0 else 0)
                 exit_px = min(gap, pos.sl) if d > 0 else max(gap, pos.sl)
                 reason = "stop" if pos.sl == pos.initial_sl else ("break-even/trail stop")

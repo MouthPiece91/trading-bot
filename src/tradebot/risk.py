@@ -66,6 +66,12 @@ def size_position(equity: float, entry: float, sl: float, spec: SymbolSpec, r: R
     lots = min(round(steps * spec.volume_step, 8), spec.volume_max)
     if lots < spec.volume_min:
         return Sizing(0, 0, 0, f"stop too wide for {pct_wanted}% risk at minimum lot {spec.volume_min}", cost_r)
+    if spec.margin_rate:
+        afford = equity * r.max_margin_use / (spec.contract_size * entry * spec.margin_rate)
+        max_lots = math.floor(afford / spec.volume_step + 1e-9) * spec.volume_step
+        if max_lots < spec.volume_min:
+            return Sizing(0, 0, 0, "not enough margin for the minimum lot", cost_r)
+        lots = min(lots, round(max_lots, 8))
     actual = lots * per_lot
     pct = actual / equity * 100
     if pct > r.max_risk_pct + 1e-9:

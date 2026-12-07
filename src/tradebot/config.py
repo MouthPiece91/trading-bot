@@ -10,13 +10,15 @@ import yaml
 ENTRY_MODES = ("confirm_close", "confirm_50", "zone_limit")
 MANAGEMENT_MODES = ("none", "breakeven", "breakeven_partial", "trail")
 HARD_CAP_PCT = 3.0   # no config can make one trade risk more than this
-TP_MODES = ("nearest", "first_meeting_rr", "fixed_rr")
+TP_MODES = ("nearest", "first_meeting_rr", "fixed_rr", "at_least_rr")
 ALL_PATTERNS = ("pin_bar", "engulfing", "inside_bar_false_breakout", "morning_star", "evening_star",
                 "tweezer_bottom", "tweezer_top", "dragonfly_doji", "gravestone_doji")
 
 
 @dataclass
 class StrategyConfig:
+    name: str = "liquidity"          # liquidity (Felix's) | session_breakout | donchian | rsi_pullback
+    params: dict = field(default_factory=dict)   # settings for the non-liquidity strategies
     swing_len_htf: int = 3
     swing_len_ltf: int = 2
     zone_depth: float = 0.5
@@ -61,6 +63,7 @@ class RiskConfig:
     max_drawdown_pct: float = 8.0
     drawdown_reference: str = "peak"  # initial | peak
     max_cost_r: float = 0.15         # skip if spread + commission exceed 15% of the risk
+    max_margin_use: float = 0.9      # never tie up more than 90% of equity as margin
     max_trades_per_day: int = 3
     max_consecutive_losses: int = 3  # pause for the rest of the day
     initial_balance: float = 0.0     # prop: the account's starting balance (0 = equity when bot starts)
@@ -79,6 +82,7 @@ class SymbolSpec:
     sessions: bool = True            # false for 24/7 synthetic indices: no session liquidity
     max_spread_points: float = 0     # refuse entries when the spread is wider (0 = no limit)
     unlock_equity: float = 0         # live: only trade this symbol once equity reaches this
+    margin_rate: float = 0           # margin as a fraction of position value (1.0 = no leverage); 0 = not checked
 
 
 @dataclass

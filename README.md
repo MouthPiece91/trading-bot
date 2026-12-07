@@ -12,7 +12,9 @@ reward to risk, a cost and spread filter, a max drawdown stop, and a 3% hard cap
 no setting can override. Details: [STRATEGY.md section 6](STRATEGY.md#6-risk-felixs-rules-december-2026).
 
 **Latest backtest (gold, 2024 to Dec 2026): no proven edge yet.** See
-[BACKTEST_RESULTS.md](BACKTEST_RESULTS.md) before trading anything.
+[BACKTEST_RESULTS.md](BACKTEST_RESULTS.md) before trading anything. A tournament of
+four strategy families is in [TOURNAMENT_RESULTS.md](TOURNAMENT_RESULTS.md): an H4
+trend-following breakout (`strategy: {name: donchian}`) held up best out of sample.
 
 ## Setup (Windows)
 

@@ -21,7 +21,7 @@ from . import mt5
 from .config import Config
 from .manage import OpenTrade, manage
 from .risk import Guard, size_position
-from .strategy import Engine
+from .strategies import make_engine
 
 log = logging.getLogger("tradebot")
 
@@ -46,7 +46,8 @@ class Runner:
                  guard: Guard | None = None):
         cfg = cfg.for_symbol(symbol) if symbol in cfg.symbols else cfg
         self.cfg, self.symbol, self.htf, self.ltf, self.live = cfg, symbol, htf, ltf, live
-        self.engine = Engine(cfg.strategy, htf, ltf)
+        self.engine = make_engine(cfg.strategy, htf, ltf)
+        self.hold: dict[str, list[int]] = {}  # ticket -> [bars held, time-stop limit]
         self.state_path = state_dir / f"state_{symbol}_{htf}-{ltf}.json"
         self.trades: dict[str, dict] = json.loads(self.state_path.read_text()) if self.state_path.exists() else {}
         self.pending: dict[int, int] = {}  # order ticket -> bars waited
@@ -107,6 +108,8 @@ class Runner:
                            f"tb {sig.reasons.get('pattern') or 'zone'}")
         if sig.order == "limit":
             self.pending[ticket] = 0
+        if sig.max_hold_bars:
+            self.hold[str(ticket)] = [0, sig.max_hold_bars]
         self.guard.on_open(f"{self.symbol}:{ticket}", sizing.risk_amount)
 
     def _expire_pending(self) -> None:
@@ -133,6 +136,14 @@ class Runner:
                 cost = spec.default_spread_points * spec.point  # break-even covers the spread
                 self.trades[tk] = asdict(OpenTrade(d, p.price_open, p.sl, p.tp, p.volume, p.sl, cost))
             t = OpenTrade(**self.trades[tk])
+            if tk in self.hold:
+                self.hold[tk][0] += 1
+                if self.hold[tk][0] >= self.hold[tk][1]:
+                    log.info("[%s] %s ticket %s: time stop", "LIVE" if self.live else "DRY RUN", self.symbol, tk)
+                    if self.live:
+                        mt5.close_partial(p.ticket, self.symbol, t.direction, p.volume)
+                    self.hold.pop(tk)
+                    continue
             act = manage(t, b, self.engine.ltf_atr.value, self.cfg.management)
             if act.close_fraction and self.live:
                 spec = mt5.spec(self.symbol)

@@ -321,3 +321,64 @@ def test_backtest_never_loses_more_than_daily_cap_from_stops():
     start = cfg.starting_balance
     worst = min(sum(v) for v in by_day.values())
     assert res.trades and worst >= -0.021 * start * 1.6   # gaps can push past 2%, but not far
+
+
+# ---------------- strategy tournament additions ---------------- #
+
+def test_margin_check_limits_unleveraged_gold():
+    spec = SymbolSpec(contract_size=100, point=0.01, margin_rate=1.0)   # no leverage: pay full price
+    s = size_position(4000, 3800, 3785, spec, RiskConfig(max_cost_r=0))
+    assert s.lots == 0 and "margin" in s.reason                         # 1 oz = $3,800 > 90% of $4,000
+    s = size_position(10000, 3800, 3790, spec, RiskConfig(max_cost_r=0))
+    assert s.lots == 0.02                                               # risk allows 5 oz, margin only 2 oz
+
+
+def test_unknown_strategy_name_refused():
+    from tradebot.config import StrategyConfig
+    from tradebot.strategies import make_engine
+    with pytest.raises(ValueError):
+        make_engine(StrategyConfig(name="magic"), "H1", "M5")
+
+
+def test_donchian_breakout_long_with_3r_target():
+    from tradebot.config import StrategyConfig
+    from tradebot.strategies import DonchianBreakout
+    e = DonchianBreakout(StrategyConfig(), "H1", "M5", {"n": 3, "trend_ema": 2, "use_trend": False})
+    sig = None
+    for i in range(12 * 30):
+        p = 100 + (0 if i < 12 * 25 else (i - 12 * 25) * 0.5)          # flat, then a rally
+        s = e.on_bar(bar(p, p + 0.2, p - 0.2, p + 0.1, i))
+        sig = sig or s
+    assert sig and sig.direction == 1 and abs(sig.rr - 3.0) < 1e-9
+
+
+def test_session_breakout_has_time_stop_and_one_trade_a_day():
+    from tradebot.config import StrategyConfig
+    from tradebot.strategies import SessionRangeBreakout
+    e = SessionRangeBreakout(StrategyConfig(server_utc_offset=2), "H1", "M5", {"min_range_pct": 0.0})
+    sigs = []
+    for i in range(12 * 24):                                            # 2026-01-05, server time
+        t = T + timedelta(minutes=5 * i)
+        p = 100 + (0.5 if t.hour >= 10 else 0)                          # breaks the Asian high after London opens
+        s = e.on_bar(Bar(t, p, p + 0.1, p - 0.1, p + 0.05))
+        if s:
+            sigs.append(s)
+    assert len(sigs) == 1 and sigs[0].direction == 1 and sigs[0].max_hold_bars > 0
+
+
+def test_time_stop_closes_trade_in_backtest():
+    from tradebot.strategy import Signal as Sig
+    class OneShot:
+        def __init__(self): self.ltf_atr, self.n = type("A", (), {"value": 1.0})(), 0
+        def on_bar(self, b):
+            self.n += 1
+            return Sig(b.time, 1, "market", b.close, b.close - 0.001, b.close + 0.003, 1, 0, {}, max_hold_bars=3) if self.n == 5 else None
+    import tradebot.backtest as btm
+    orig = btm.make_engine
+    btm.make_engine = lambda *a: OneShot()
+    try:
+        bars_ = [bar(1.1, 1.1002, 1.0998, 1.1, i) for i in range(20)]
+        res = btm.run(bars_, "EURUSD", "H1", "M5", _cfg())
+    finally:
+        btm.make_engine = orig
+    assert len(res.trades) == 1 and res.trades[0].exit_reason == "time stop"

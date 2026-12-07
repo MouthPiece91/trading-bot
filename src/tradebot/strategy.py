@@ -26,6 +26,7 @@ class Signal:
     expiry_bars: int
     score: int
     reasons: dict = field(default_factory=dict)
+    max_hold_bars: int = 0  # time stop: close after this many bars in the trade (0 = none)
 
     @property
     def rr(self) -> float:
@@ -98,6 +99,11 @@ class Engine:
         risk = abs(entry - sl)
         if self.cfg.tp_mode == "fixed_rr":
             return entry + direction * self.cfg.min_rr * risk
+        if self.cfg.tp_mode == "at_least_rr":
+            # Felix: 3R is the floor. Take a liquidity target further away if there is one.
+            far = [lv.price for lv in self.liq.targets(direction, entry)
+                   if abs(lv.price - entry) / risk >= self.cfg.min_rr]
+            return far[0] if far else entry + direction * self.cfg.min_rr * risk
         for lv in self.liq.targets(direction, entry):
             rr = abs(lv.price - entry) / risk
             if self.cfg.tp_mode == "nearest":
