@@ -5,6 +5,7 @@ Safety rules built in:
 - With --live, a REAL-money account is refused unless config sets
   `allow_real_account: true`. Use a DEMO account first.
 - Create a file named STOP in the bot folder to stop it at the next bar.
+- Loss limits are saved in logs/guard_*.json and survive a restart or crash.
 - Only touches orders/positions carrying this bot's magic number.
 """
 
@@ -129,6 +130,7 @@ class Runner:
                 pnl = mt5.closed_pnl(int(tk))
                 self.guard.on_close(pnl, f"{self.symbol}:{tk}")
                 log.info("%s ticket %s closed, result %.2f", self.symbol, tk, pnl)
+        self._drop_finished_risk(open_now)
         for tk, p in open_now.items():
             if tk not in self.trades:
                 d = 1 if p.type == 0 else -1
@@ -160,7 +162,17 @@ class Runner:
             self.trades[tk] = asdict(t)
             vpu = mt5.value_per_unit(self.symbol)
             self.guard.open_risk[f"{self.symbol}:{tk}"] = max(0.0, (t.entry - t.sl) * t.direction * vpu * p.volume)
+        self.guard.save()
         self._save()
+
+    def _drop_finished_risk(self, open_now: dict) -> None:
+        """Release risk held for trades that ended without being tracked: a limit order that
+        never filled, or a trade that opened and closed around a restart."""
+        orders = {str(o.ticket) for o in mt5.my_orders(self.symbol)}
+        for tid in list(self.guard.open_risk):
+            symbol, _, tk = tid.rpartition(":")
+            if symbol == self.symbol and tk not in open_now and tk not in orders:
+                self.guard.on_close(mt5.closed_pnl(int(tk)), tid)
 
 
 def run(cfg: Config, targets: list[tuple[str, str, str]], live: bool, poll_seconds: int = 5,
@@ -174,7 +186,11 @@ def run(cfg: Config, targets: list[tuple[str, str, str]], live: bool, poll_secon
     if live and not mt5.is_demo() and not allow_real:
         raise SystemExit("Refusing to trade a REAL account. Test on DEMO first, then set "
                          "allow_real_account: true in config.yaml when you are ready.")
-    shared = Guard(cfg.risk, cfg.risk.initial_balance or mt5.equity())
+    guard_file = logs / f"guard_{mt5.account_id()}_{'live' if live else 'dry'}.json"
+    shared = Guard(cfg.risk, cfg.risk.initial_balance or mt5.equity(), guard_file)
+    if shared.halted:
+        log.warning("STILL HALTED from before the restart: %s. No new trades. After a review, stop the bot and "
+                    "delete %s to start again.", shared.halt_reason, guard_file)
     runners = [Runner(cfg, s, h, l, live, logs, shared) for s, h, l in targets]
     for r in runners:
         r.warm_up()

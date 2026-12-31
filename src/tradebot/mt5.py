@@ -104,6 +104,12 @@ def account_summary() -> str:
     return f"{a.login} on {a.server} ({kind}), balance {a.balance} {a.currency}, equity {a.equity}"
 
 
+def account_id() -> str:
+    """Server and login, safe for a file name: one saved risk state per account."""
+    a = api().account_info()
+    return "".join(c if c.isalnum() else "-" for c in f"{a.server}-{a.login}")
+
+
 def is_demo() -> bool:
     return api().account_info().trade_mode == 0
 

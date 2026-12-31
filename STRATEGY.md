@@ -139,7 +139,7 @@ small loss.
 | Spread filter | `max_spread_points` per symbol | Skips entries while the spread is abnormally wide (news, rollover). |
 | Minimum lot | broker's `volume_min` | If even the minimum lot risks more than allowed, the trade is skipped, never rounded up. |
 | Losing streak | `max_consecutive_losses: 3` | No new trades for the rest of the day. |
-| Max drawdown | `max_drawdown_pct: 20` (from peak) | Bot stops completely until a person reviews and restarts it. |
+| Max drawdown | `max_drawdown_pct: 20` (from peak) | Bot stops completely, even after a restart, until a person reviews and deletes the saved limits file (README section 4). |
 | Hard cap | code constant, 3% | No config can make one trade risk more than 3%. |
 | One account, one budget | shared `Guard` | In live trading every symbol shares the same daily limit. |
 | Growing into more markets | `unlock_equity` per symbol | Live bot ignores a symbol until equity reaches its unlock level. Gold is unlocked from the start. |

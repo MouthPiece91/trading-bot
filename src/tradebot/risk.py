@@ -14,9 +14,12 @@ Limits that cannot be configured away:
 
 from __future__ import annotations
 
+import json
 import math
+import os
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 
 from .config import HARD_CAP_PCT, RiskConfig, SymbolSpec
 
@@ -86,10 +89,17 @@ class Guard:
     trade's risk must stay within `daily_loss_pct` of the day's starting equity.
     With 0.5% per trade and a 2% day, that is at most four full losses, and the
     fourth is only allowed if the first three left room.
+
+    With `path` (live trading), the state is written to that file on every change and
+    read back on start, so a crash or restart cannot reset today's losses, the equity
+    peak or a max drawdown halt.
     """
 
-    def __init__(self, r: RiskConfig, starting_equity: float):
+    SAVED = ("initial", "peak", "day_start", "trades_today", "losses_in_row", "halted", "halt_reason", "open_risk")
+
+    def __init__(self, r: RiskConfig, starting_equity: float, path: Path | None = None):
         self.r = r
+        starting_equity = float(starting_equity)  # a whole number in the config must not make saved money whole numbers
         self.initial = starting_equity
         self.peak = starting_equity
         self.day: date | None = None
@@ -100,6 +110,35 @@ class Guard:
         self.halted = False
         self.halt_reason = ""
         self.open_risk: dict[str, float] = {}   # trade id -> money lost if its stop is hit now
+        self.path = path
+        if path and path.exists():
+            self._load(path)
+
+    def save(self) -> None:
+        if not self.path:
+            return
+        state = {k: getattr(self, k) for k in self.SAVED}
+        for k in ("day", "paused_day"):
+            d = getattr(self, k)
+            state[k] = d.isoformat() if d else None
+        tmp = self.path.with_suffix(".tmp")
+        with tmp.open("w") as f:
+            f.write(json.dumps(state, indent=2))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, self.path)  # a crash mid-write leaves the old file intact
+
+    def _load(self, path: Path) -> None:
+        """Restore the saved limits. An unreadable file is an error, never a fresh start."""
+        try:
+            state = json.loads(path.read_text())
+            for k in self.SAVED:
+                setattr(self, k, type(getattr(self, k))(state[k]))
+            for k in ("day", "paused_day"):
+                setattr(self, k, date.fromisoformat(state[k]) if state[k] else None)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise RuntimeError(f"Cannot read the saved risk limits in {path} ({exc!r}). Not trading without them. "
+                               "Check today's losses yourself before deleting the file.") from exc
 
     # ------------------------------------------------------------------ #
 
@@ -110,6 +149,7 @@ class Guard:
         ref = self.initial if self.r.drawdown_reference == "initial" else self.peak
         if equity <= ref * (1 - self.r.max_drawdown_pct / 100):
             self.halted, self.halt_reason = True, f"max drawdown {self.r.max_drawdown_pct}% reached"
+        self.save()
 
     def current_risk_pct(self, equity: float) -> float:
         """Normal risk, or the reduced risk while equity is in a drawdown from its peak."""
@@ -150,11 +190,13 @@ class Guard:
         self.trades_today += 1
         if trade_id:
             self.open_risk[trade_id] = risk_amount
+        self.save()
 
     def update_open_risk(self, trade_id: str, risk_amount: float) -> None:
         """Call when a stop moves (break-even/trailing): the risk left may drop to zero."""
         if trade_id in self.open_risk:
             self.open_risk[trade_id] = max(0.0, risk_amount)
+            self.save()
 
     def on_close(self, pnl: float, trade_id: str = "") -> None:
         self.open_risk.pop(trade_id, None)
@@ -165,3 +207,4 @@ class Guard:
                 self.losses_in_row = 0
         elif pnl > 0:
             self.losses_in_row = 0
+        self.save()
