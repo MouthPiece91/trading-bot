@@ -80,6 +80,12 @@ tradebot live --live     # sends orders; refuses a real account unless allowed
 Logs: `logs\tradebot.log`. To stop: create a file named `STOP` in the folder
 (`New-Item STOP`). Open trades keep their stop loss and take profit.
 
+The loss limits (today's losses, equity peak, losing streak, max drawdown halt) are saved
+in `logs\guard_<account>_live.json` and survive a restart. After a max drawdown halt,
+restarting is not enough: review what happened, stop the bot, delete that file, start again.
+Do the same after a deposit or withdrawal, but on a day without losses, because the bot
+would read a withdrawal as a loss and deleting the file also resets the daily limit.
+
 Real money only after demo results match the backtest, by setting
 `allow_real_account: true`.
 
